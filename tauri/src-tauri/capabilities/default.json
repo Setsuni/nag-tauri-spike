@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Lets the spike windows use the Tauri core and our own commands.",
+  "windows": ["overlay", "control", "dps"],
+  "permissions": ["core:default"]
+}

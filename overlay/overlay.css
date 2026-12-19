@@ -1,0 +1,213 @@
+html, body {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: Segoe UI, Arial, sans-serif;
+}
+
+body.overlay {
+    background: transparent;
+}
+
+#stage {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+}
+
+/* Position marks: one outline per monitor, four corner marks, one centre label. */
+.monitor-outline {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px dashed rgba(0, 255, 255, 0.7);
+}
+
+.corner-mark {
+    position: absolute;
+    width: 28px;
+    height: 28px;
+    box-sizing: border-box;
+    border: 4px solid #ff2d95;
+    background: rgba(255, 255, 255, 0.35);
+}
+
+.monitor-label {
+    position: absolute;
+    transform: translate( -50%, -50% );
+    padding: 6px 12px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.6);
+    border: 1px solid #0ff;
+    font-size: 18px;
+    white-space: nowrap;
+}
+
+/* Timers */
+.timer {
+    position: absolute;
+    width: 320px;
+    height: 22px;
+    background: rgba(0, 0, 0, 0.55);
+    border: 1px solid #888;
+    overflow: hidden;
+}
+
+.timer-fill {
+    height: 100%;
+    background: linear-gradient( 90deg, #2a9d3f, #7be07b );
+    transition: width 250ms linear;
+}
+
+.timer-label {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    top: 0;
+    line-height: 22px;
+    font-size: 13px;
+    color: #fff;
+    text-shadow: 1px 1px 2px #000;
+    display: flex;
+    justify-content: space-between;
+}
+
+/* Alert text */
+.alert-text {
+    position: absolute;
+    transform: translateX( -50% );
+    font-size: 56px;
+    font-weight: 800;
+    color: #ffd84a;
+    white-space: nowrap;
+    opacity: 0;
+    text-shadow:
+        0 0 12px #ff8a00,
+        0 0 26px #ff5500,
+        3px 3px 4px #000;
+}
+
+.alert-text.show {
+    animation: alert-fade 3s ease-out forwards;
+}
+
+@keyframes alert-fade {
+    0% { opacity: 1; }
+    70% { opacity: 1; }
+    100% { opacity: 0; }
+}
+
+/* Floating combat text */
+.fct {
+    position: absolute;
+    font-size: 26px;
+    font-weight: 700;
+    color: #ffe14d;
+    text-shadow: 2px 2px 3px #000;
+    will-change: transform, opacity;
+    animation: fct-rise 1.6s ease-out forwards;
+}
+
+@keyframes fct-rise {
+    from { transform: translate3d( 0, 0, 0 ) scale( 1 ); opacity: 1; }
+    to { transform: translate3d( var( --dx ), -140px, 0 ) scale( 1.3 ); opacity: 0; }
+}
+
+/* DPS panel */
+.dps-panel {
+    width: 260px;
+    padding: 10px;
+    color: #fff;
+    background: rgba(20, 20, 30, 0.85);
+    border: 2px solid #5aa9ff;
+    border-radius: 6px;
+    pointer-events: auto;
+    font-size: 14px;
+}
+
+#stage .dps-panel {
+    position: absolute;
+}
+
+.dps-title {
+    font-weight: 700;
+    margin-bottom: 6px;
+}
+
+.dps-row {
+    padding: 2px 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.dps-buttons {
+    margin-top: 8px;
+    display: flex;
+    gap: 8px;
+}
+
+.dps-buttons button {
+    padding: 6px 12px;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+body.dps-window {
+    background: #1b1b24;
+    padding: 8px;
+}
+
+/* Control window */
+body.control {
+    background: #f3f3f6;
+    color: #1b1b24;
+    padding: 12px 16px;
+    font-size: 14px;
+}
+
+body.control h1 {
+    font-size: 18px;
+    margin: 0 0 4px;
+}
+
+body.control h2 {
+    font-size: 15px;
+    margin: 14px 0 4px;
+}
+
+body.control label {
+    display: block;
+    margin: 3px 0;
+}
+
+body.control .hint {
+    color: #555;
+    font-size: 12px;
+    margin-left: 22px;
+}
+
+body.control button {
+    padding: 6px 12px;
+    margin: 2px 4px 2px 0;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+body.control textarea {
+    width: 100%;
+    box-sizing: border-box;
+    height: 60px;
+}
+
+body.control #status {
+    padding: 6px 8px;
+    background: #fff;
+    border: 1px solid #ccc;
+    white-space: pre-line;
+}
+
+body.control #recording-status.on {
+    color: #b00020;
+    font-weight: 700;
+}

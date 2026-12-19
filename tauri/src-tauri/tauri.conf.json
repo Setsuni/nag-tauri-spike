@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "NagSpikeTauri",
+  "version": "0.1.0",
+  "identifier": "com.nagspike.tauri",
+  "build": {
+    "frontendDist": "../../overlay"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.ico"]
+  }
+}

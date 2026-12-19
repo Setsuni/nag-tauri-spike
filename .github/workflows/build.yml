@@ -1,0 +1,91 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  tauri:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+      - name: Make a plain icon (no binary files in the repository)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $bitmap = New-Object System.Drawing.Bitmap 512, 512
+          $graphics = [System.Drawing.Graphics]::FromImage( $bitmap )
+          $graphics.Clear( [System.Drawing.Color]::FromArgb( 255, 40, 90, 160 ) )
+          $bitmap.Save( "$PWD/icon-source.png", [System.Drawing.Imaging.ImageFormat]::Png )
+      - name: Install
+        working-directory: tauri
+        run: npm ci
+      - name: Make icons
+        working-directory: tauri
+        run: npx tauri icon ../icon-source.png
+      - name: Build
+        working-directory: tauri
+        run: npx tauri build --no-bundle
+      - name: Collect exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Get-ChildItem tauri/src-tauri/target/release/*.exe | ForEach-Object { Write-Host $_.FullName }
+          Copy-Item tauri/src-tauri/target/release/nag-spike-tauri.exe out/nag-spike-tauri.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-exe
+          path: out/nag-spike-tauri.exe
+          if-no-files-found: error
+
+  electron:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: electron
+        run: npm ci
+      - name: Build portable exe
+        working-directory: electron
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win portable --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-exe
+          path: electron/dist/nag-spike-electron.exe
+          if-no-files-found: error
+
+  package:
+    needs: [ tauri, electron ]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: exes
+          merge-multiple: true
+      - name: Assemble the test kit
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force nag-spike-test-kit | Out-Null
+          Copy-Item exes/*.exe nag-spike-test-kit/
+          Copy-Item kit nag-spike-test-kit/kit -Recurse
+          Copy-Item README.md nag-spike-test-kit/
+          Get-ChildItem nag-spike-test-kit -Recurse | ForEach-Object { Write-Host $_.FullName }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nag-spike-test-kit
+          path: nag-spike-test-kit
+          if-no-files-found: error

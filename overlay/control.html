@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nag Spike - Control</title>
+<link rel="stylesheet" href="overlay.css">
+</head>
+<body class="control">
+<h1>Nag Spike - Control</h1>
+<div id="status">Starting.</div>
+
+<h2>1. Mode</h2>
+<label><input type="radio" name="mode" value="A"> <b>A</b> - Always click-through.</label>
+<div class="hint">The DPS panel opens in its own small window.</div>
+<label><input type="radio" name="mode" value="B"> <b>B</b> - Click-through switches like Nag does today.</label>
+<div class="hint">It switches off when the mouse is over the DPS panel in the overlay.</div>
+<label><input type="radio" name="mode" value="C"> <b>C</b> - Stress test.</label>
+<div class="hint">Click-through switches by itself, twice a second. The mouse does not matter.</div>
+
+<h2>2. Load</h2>
+<label><input type="radio" name="load" value="light"> Light - 5 floating numbers a second</label>
+<label><input type="radio" name="load" value="raid"> Raid - 40 floating numbers a second</label>
+
+<h2>3. Record</h2>
+<button id="start-recording">Start recording</button>
+<button id="stop-recording">Stop recording</button>
+<span id="recording-status">Not recording.</span>
+
+<h2>4. Tools</h2>
+<button id="test-sound">Test sound and voice</button>
+<button id="open-results">Open results folder</button>
+<button id="quit">Quit</button>
+
+<h2>5. Checklist</h2>
+<div id="checklist"></div>
+<div>Note (optional):</div>
+<textarea id="note"></textarea>
+<button id="save-checklist">Save checklist</button>
+<span id="save-status"></span>
+
+<script src="host-tauri.js"></script>
+<script src="control.js"></script>
+</body>
+</html>

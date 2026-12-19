@@ -1,0 +1,30 @@
+{
+  "name": "nag-spike-electron",
+  "version": "0.1.0",
+  "description": "Throwaway Electron overlay spike",
+  "private": true,
+  "main": "main.js",
+  "author": "Nag spike",
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.nagspike.electron",
+    "productName": "NagSpikeElectron",
+    "directories": { "output": "dist" },
+    "files": [ "main.js", "preload.js" ],
+    "extraResources": [
+      { "from": "../overlay", "to": "overlay" },
+      { "from": "../tools/sample.ps1", "to": "sample.ps1" }
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": "portable",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "nag-spike-electron.exe"
+    }
+  }
+}

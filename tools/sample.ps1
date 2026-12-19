@@ -24,7 +24,7 @@ if ( $InfoOnly ) {
 }
 
 if ( -not $Stamp ) { $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss' }
-if ( -not $OutDir ) { $OutDir = Join-Path $env:USERPROFILE 'Documents\NagSpike' }
+if ( -not $OutDir ) { $OutDir = Join-Path ( [Environment]::GetFolderPath( 'MyDocuments' ) ) 'NagSpike' }
 $csvPath = Join-Path $OutDir "$App-$Stamp.csv"
 if ( -not ( Test-Path $csvPath ) ) {
     'time,app,mode,load,cpu_percent,memory_mb,gpu_percent,process_count' | Out-File -FilePath $csvPath -Encoding ascii
@@ -32,27 +32,47 @@ if ( -not ( Test-Path $csvPath ) ) {
 
 
 # Returns the host process id and the ids of all its child processes, at any depth.
+# Skipped, with everything below them: this script itself (and its console), the other
+# sample.ps1 run (-InfoOnly), and explorer.exe (started by "Open results folder"). They are not the app,
+# and counting them would add the same extra load to both apps, which would distort the comparison.
 function Get-TreeIds( [int]$RootPid ) {
-    $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
+    $all = @( Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, CommandLine )
+    $children = @{}
+    foreach ( $p in $all ) {
+        $parent = [int]$p.ParentProcessId
+        if ( -not $children.ContainsKey( $parent ) ) { $children[ $parent ] = New-Object System.Collections.ArrayList }
+        [void]$children[ $parent ].Add( $p )
+    }
     $ids = New-Object 'System.Collections.Generic.HashSet[int]'
     [void]$ids.Add( $RootPid )
-    $added = $true
-    while ( $added ) {
-        $added = $false
-        foreach ( $p in $all ) {
-            if ( $ids.Contains( [int]$p.ParentProcessId ) -and $ids.Add( [int]$p.ProcessId ) ) { $added = $true }
+    $queue = New-Object System.Collections.Generic.Queue[int]
+    $queue.Enqueue( $RootPid )
+    while ( $queue.Count -gt 0 ) {
+        $current = $queue.Dequeue()
+        if ( -not $children.ContainsKey( $current ) ) { continue }
+        foreach ( $child in $children[ $current ] ) {
+            $childId = [int]$child.ProcessId
+            if ( $childId -eq $PID -or $childId -eq $RootPid ) { continue }
+            if ( $child.Name -eq 'explorer.exe' ) { continue }
+            if ( $child.CommandLine -and $child.CommandLine -like '*sample.ps1*' ) { continue }
+            if ( $ids.Add( $childId ) ) { $queue.Enqueue( $childId ) }
         }
     }
     return [int[]]@( $ids )
 }
 
 
-# Returns a table: process id -> total CPU seconds used so far.
+# Returns a table: process id -> @( total CPU seconds so far, time of the reading in seconds ).
+# Each process has its own reading time, because reading many processes takes a moment.
+$clock = [System.Diagnostics.Stopwatch]::StartNew()
 function Get-CpuSeconds( $ids ) {
     $table = @{}
     foreach ( $id in $ids ) {
         $process = Get-Process -Id $id -ErrorAction SilentlyContinue
-        if ( $process ) { $table[ $id ] = $process.TotalProcessorTime.TotalSeconds }
+        if ( $process ) {
+            $cpu = $process.TotalProcessorTime.TotalSeconds
+            $table[ $id ] = @( $cpu, $clock.Elapsed.TotalSeconds )
+        }
     }
     return $table
 }
@@ -83,18 +103,27 @@ function Get-GpuPercent( $ids ) {
 while ( Get-Process -Id $HostPid -ErrorAction SilentlyContinue ) {
     $ids = @( Get-TreeIds $HostPid )
     $firstTimes = Get-CpuSeconds $ids
-    $firstAt = Get-Date
     Start-Sleep -Seconds 2
+    # Look again: a process that started in these 2 s is counted from its start (its first reading is 0).
+    $ids = @( Get-TreeIds $HostPid )
     $secondTimes = Get-CpuSeconds $ids
-    $secondAt = Get-Date
 
+    # Total CPU seconds used in the interval. 100 % = one core fully busy.
+    # A process that ended between the readings is left out (its last seconds are unknown).
     $cpuSeconds = 0.0
     foreach ( $id in $secondTimes.Keys ) {
-        if ( $firstTimes.ContainsKey( $id ) ) { $cpuSeconds += $secondTimes[ $id ] - $firstTimes[ $id ] }
+        if ( $firstTimes.ContainsKey( $id ) ) {
+            $elapsed = $secondTimes[ $id ][ 1 ] - $firstTimes[ $id ][ 1 ]
+            if ( $elapsed -gt 0 ) {
+                # Scale to a 2 s interval, so every process has the same weight in time.
+                $cpuSeconds += ( $secondTimes[ $id ][ 0 ] - $firstTimes[ $id ][ 0 ] ) / $elapsed
+            }
+        } else {
+            $cpuSeconds += $secondTimes[ $id ][ 0 ] / 2.0
+        }
     }
-    $elapsed = ( $secondAt - $firstAt ).TotalSeconds
-    $cpuPercent = ''
-    if ( $elapsed -gt 0 ) { $cpuPercent = [math]::Round( 100 * $cpuSeconds / $elapsed, 1 ) }
+    # $cpuSeconds now holds the sum of ( CPU seconds per wall second ), the load in cores.
+    $cpuPercent = [math]::Round( 100 * $cpuSeconds, 1 )
 
     $memoryBytes = 0
     foreach ( $id in $ids ) {

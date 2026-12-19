@@ -47,6 +47,28 @@ struct Rect {
     h: f64,
 }
 
+/// Every monitor in physical pixels, and the union of them.
+#[derive(Clone, PartialEq)]
+struct LayoutData {
+    monitors: Vec<Value>,
+    min_x: i32,
+    min_y: i32,
+    max_x: i32,
+    max_y: i32,
+}
+
+impl LayoutData {
+    /// Where the overlay must be: x, y, width, height in physical pixels (50 px taller at the top).
+    fn target(&self) -> (i32, i32, u32, u32) {
+        (
+            self.min_x,
+            self.min_y - TOP_EXTRA,
+            (self.max_x - self.min_x).max(1) as u32,
+            (self.max_y - self.min_y + TOP_EXTRA).max(1) as u32,
+        )
+    }
+}
+
 struct Shared {
     state: Mutex<SpikeState>,
     regions: Mutex<Vec<Rect>>,
@@ -54,11 +76,7 @@ struct Shared {
     checklists: Mutex<Vec<Value>>,
     results_dir: PathBuf,
     stamp: String,
-    origin_x: i32,
-    origin_y: i32,
-    width: u32,
-    height: u32,
-    monitors: Vec<Value>,
+    layout: Mutex<LayoutData>,
 }
 
 fn hidden_powershell(script: &PathBuf, extra: &[String]) -> Command {
@@ -123,13 +141,73 @@ fn shutdown(app: &AppHandle) {
     app.exit(0);
 }
 
+/// Reads the monitors from Windows (physical pixels). Returns None when there is no answer.
+fn read_layout(app: &AppHandle) -> Option<LayoutData> {
+    let monitors = app.available_monitors().ok()?;
+    if monitors.is_empty() {
+        return None;
+    }
+    let mut layout = LayoutData {
+        monitors: Vec::new(),
+        min_x: i32::MAX,
+        min_y: i32::MAX,
+        max_x: i32::MIN,
+        max_y: i32::MIN,
+    };
+    for (index, monitor) in monitors.iter().enumerate() {
+        let position = monitor.position();
+        let size = monitor.size();
+        layout.min_x = layout.min_x.min(position.x);
+        layout.min_y = layout.min_y.min(position.y);
+        layout.max_x = layout.max_x.max(position.x + size.width as i32);
+        layout.max_y = layout.max_y.max(position.y + size.height as i32);
+        layout.monitors.push(json!({
+            "index": index + 1,
+            "x": position.x,
+            "y": position.y,
+            "width": size.width,
+            "height": size.height,
+            "scale": monitor.scale_factor(),
+        }));
+    }
+    Some(layout)
+}
+
+/// What the page needs, all in physical pixels: every monitor, and where the overlay window really is.
+/// The origin is the window's real top-left corner (read back from Windows), not the number we asked for.
+/// So a mark that is off its monitor means the window is really misplaced.
+fn layout_json(app: &AppHandle) -> Value {
+    let shared = app.state::<Shared>();
+    let layout = shared.layout.lock().unwrap().clone();
+    let (ex, ey, ew, eh) = layout.target();
+    let mut actual = (ex, ey, ew as i64, eh as i64);
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        if let (Ok(position), Ok(size)) = (overlay.inner_position(), overlay.inner_size()) {
+            actual = (position.x, position.y, size.width as i64, size.height as i64);
+        }
+    }
+    let covers = layout.monitors.iter().all(|m| {
+        let x = m["x"].as_i64().unwrap_or(0);
+        let y = m["y"].as_i64().unwrap_or(0);
+        let w = m["width"].as_i64().unwrap_or(0);
+        let h = m["height"].as_i64().unwrap_or(0);
+        (actual.0 as i64) <= x
+            && (actual.1 as i64) <= y
+            && actual.0 as i64 + actual.2 >= x + w
+            && actual.1 as i64 + actual.3 >= y + h
+    });
+    json!({
+        "origin": { "x": actual.0, "y": actual.1 },
+        "size": { "width": actual.2, "height": actual.3 },
+        "monitors": layout.monitors,
+        "expected": { "x": ex, "y": ey, "width": ew, "height": eh },
+        "covers_all_monitors": covers,
+    })
+}
+
 #[tauri::command]
-async fn get_monitors(shared: State<'_, Shared>) -> Result<Value, String> {
-    Ok(json!({
-        "origin": { "x": shared.origin_x, "y": shared.origin_y },
-        "size": { "width": shared.width, "height": shared.height },
-        "monitors": shared.monitors,
-    }))
+async fn get_monitors(app: AppHandle) -> Result<Value, String> {
+    Ok(layout_json(&app))
 }
 
 #[tauri::command]
@@ -292,7 +370,7 @@ async fn quit(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes system.json: Windows version, monitors, GPU name, WebView2 version. Nothing personal.
+/// Writes system-tauri.json: Windows version, monitors, GPU name, WebView2 version. Nothing personal.
 fn write_system_json(app: &AppHandle) {
     let shared = app.state::<Shared>();
     let script = shared.results_dir.join("sample.ps1");
@@ -305,17 +383,21 @@ fn write_system_json(app: &AppHandle) {
         }
     }
     let runtime = shared.state.lock().unwrap().runtime.clone();
+    let layout = layout_json(app);
     let document = json!({
         "time": chrono::Local::now().to_rfc3339(),
         "app": "tauri",
         "runtime": runtime,
         "windows": windows,
         "gpu": gpu,
-        "monitor_count": shared.monitors.len(),
-        "monitors": shared.monitors,
+        "monitor_count": layout["monitors"].as_array().map(|m| m.len()).unwrap_or(0),
+        "monitors": layout["monitors"],
+        "overlay_expected": layout["expected"],
+        "overlay_actual": { "x": layout["origin"]["x"], "y": layout["origin"]["y"], "width": layout["size"]["width"], "height": layout["size"]["height"] },
+        "overlay_covers_all_monitors": layout["covers_all_monitors"],
     });
     let _ = fs::write(
-        shared.results_dir.join("system.json"),
+        shared.results_dir.join("system-tauri.json"),
         serde_json::to_string_pretty(&document).unwrap(),
     );
 }
@@ -323,9 +405,10 @@ fn write_system_json(app: &AppHandle) {
 /// Sets the overlay position and size in physical pixels.
 fn place_overlay(app: &AppHandle) {
     let shared = app.state::<Shared>();
+    let (x, y, width, height) = shared.layout.lock().unwrap().target();
     if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.set_position(PhysicalPosition::new(shared.origin_x, shared.origin_y));
-        let _ = overlay.set_size(PhysicalSize::new(shared.width, shared.height));
+        let _ = overlay.set_position(PhysicalPosition::new(x, y));
+        let _ = overlay.set_size(PhysicalSize::new(width, height));
     }
 }
 
@@ -351,7 +434,16 @@ fn start_loop(app: AppHandle) {
             }
             if tick % 30 == 0 {
                 let _ = overlay.set_always_on_top(true);
-                if tick <= 120 {
+                // Same as the Electron host: place again in the first 4 s and when the monitors change.
+                let mut changed = false;
+                if let Some(fresh) = read_layout(&app) {
+                    let mut stored = shared.layout.lock().unwrap();
+                    if *stored != fresh {
+                        *stored = fresh;
+                        changed = true;
+                    }
+                }
+                if changed || tick <= 120 {
                     place_overlay(&app);
                 }
             }
@@ -411,36 +503,19 @@ fn main() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
-            let monitors = handle.available_monitors()?;
-            let mut min_x = i32::MAX;
-            let mut min_y = i32::MAX;
-            let mut max_x = i32::MIN;
-            let mut max_y = i32::MIN;
-            let mut monitor_values = Vec::new();
-            for (index, monitor) in monitors.iter().enumerate() {
-                let position = monitor.position();
-                let size = monitor.size();
-                min_x = min_x.min(position.x);
-                min_y = min_y.min(position.y);
-                max_x = max_x.max(position.x + size.width as i32);
-                max_y = max_y.max(position.y + size.height as i32);
-                monitor_values.push(json!({
-                    "index": index + 1,
-                    "x": position.x,
-                    "y": position.y,
-                    "width": size.width,
-                    "height": size.height,
-                    "scale": monitor.scale_factor(),
-                }));
+            let layout = read_layout(&handle).unwrap_or(LayoutData {
+                monitors: Vec::new(),
+                min_x: 0,
+                min_y: 0,
+                max_x: 1280,
+                max_y: 720,
+            });
+            let mut results_dir = handle.path().document_dir()?.join("NagSpike");
+            if fs::create_dir_all(&results_dir).is_err() {
+                // Documents is read-only or missing: use the temp folder so the app still starts.
+                results_dir = std::env::temp_dir().join("NagSpike");
+                fs::create_dir_all(&results_dir)?;
             }
-            if monitor_values.is_empty() {
-                min_x = 0;
-                min_y = 0;
-                max_x = 1280;
-                max_y = 720;
-            }
-            let results_dir = handle.path().document_dir()?.join("NagSpike");
-            fs::create_dir_all(&results_dir)?;
             fs::write(results_dir.join("sample.ps1"), SAMPLE_SCRIPT)?;
             let runtime = tauri::webview_version().unwrap_or_else(|_| "unknown".to_string());
             let shared = Shared {
@@ -456,11 +531,7 @@ fn main() {
                 checklists: Mutex::new(Vec::new()),
                 results_dir,
                 stamp: chrono::Local::now().format("%Y%m%d-%H%M%S").to_string(),
-                origin_x: min_x,
-                origin_y: min_y - TOP_EXTRA,
-                width: (max_x - min_x) as u32,
-                height: (max_y - min_y + TOP_EXTRA) as u32,
-                monitors: monitor_values,
+                layout: Mutex::new(layout),
             };
             write_mode_file(&shared);
             app.manage(shared);
@@ -490,8 +561,12 @@ fn main() {
                 .build()?;
             build_dps_window(&handle)?;
 
+            // Wait until the window has settled on its final place, then write the system description.
             let info_handle = handle.clone();
-            std::thread::spawn(move || write_system_json(&info_handle));
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(6));
+                write_system_json(&info_handle);
+            });
             start_loop(handle);
             Ok(())
         })

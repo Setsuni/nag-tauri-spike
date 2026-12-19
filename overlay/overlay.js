@@ -18,13 +18,13 @@
     let fctBudget = 0;
 
 
+    const geometry = window.SpikeGeometry;
+    let layoutKey = '';
+
+
     // Converts a physical screen position to CSS pixels inside this page.
     function toCss( physicalX, physicalY ) {
-        const ratio = window.devicePixelRatio;
-        return {
-            left: ( physicalX - layout.origin.x ) / ratio,
-            top: ( physicalY - layout.origin.y ) / ratio,
-        };
+        return geometry.toCss( layout, window.devicePixelRatio, physicalX, physicalY );
     }
 
 
@@ -44,9 +44,10 @@
         marksElement = makeElement( 'marks', stage );
         const ratio = window.devicePixelRatio;
         layout.monitors.forEach( ( monitor ) => {
-            const topLeft = toCss( monitor.x, monitor.y );
-            const width = monitor.width / ratio;
-            const height = monitor.height / ratio;
+            const box = geometry.monitorBox( layout, ratio, monitor );
+            const topLeft = box;
+            const width = box.width;
+            const height = box.height;
             const outline = makeElement( 'monitor-outline', marksElement );
             outline.style.left = topLeft.left + 'px';
             outline.style.top = topLeft.top + 'px';
@@ -153,13 +154,7 @@
             return;
         }
         const box = panel.getBoundingClientRect();
-        const ratio = window.devicePixelRatio;
-        host.setInteractiveRegions( [ {
-            x: layout.origin.x + box.left * ratio,
-            y: layout.origin.y + box.top * ratio,
-            w: box.width * ratio,
-            h: box.height * ratio,
-        } ] );
+        host.setInteractiveRegions( [ geometry.cssToPhysical( layout, window.devicePixelRatio, box ) ] );
     }
 
 
@@ -264,15 +259,29 @@
     }
 
 
-    async function start() {
-        layout = await host.getMonitors();
-        state = await host.getState();
+    // Asks the host for the real window position and the monitors. Rebuilds only when something changed
+    // (a monitor was unplugged, the window moved, the scale changed).
+    async function refreshLayout() {
+        const fresh = await host.getMonitors();
+        const key = JSON.stringify( [ fresh.origin, fresh.size, fresh.monitors, window.devicePixelRatio ] );
+        if ( key === layoutKey ) {
+            return;
+        }
+        layoutKey = key;
+        layout = fresh;
         build();
+    }
+
+
+    async function start() {
+        state = await host.getState();
+        await refreshLayout();
         host.onState( applyState );
         host.onTestSound( playTestSound );
         window.addEventListener( 'resize', () => {
-            build();
+            refreshLayout();
         } );
+        setInterval( refreshLayout, 2000 );
         setInterval( tickTimers, 250 );
         setInterval( showAlert, 6000 );
         setInterval( tickFloatingNumbers, 50 );

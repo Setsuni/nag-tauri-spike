@@ -15,7 +15,16 @@ Written during the build. Updated after the CI runs.
   (`--autoplay-policy=no-user-gesture-required`), so the overlay can beep.
 - **Same WebView2 arguments for all Tauri windows.** WebView2 refuses windows with different
   arguments that share one data folder.
-- **Electron overlay bounds** use Nag's formula (display bounds x scale factor). Electron reads
-  these numbers as device-independent pixels, so on scaled displays the window may not match.
-  The page draws marks from the real monitor rectangles, so an error shows up on screen.
+- **Electron overlay bounds** use Nag's formula (display bounds x scale factor), passed to `setBounds`,
+  which reads device-independent pixels. On scaled displays the real window may not match the monitors.
+  Both hosts now read the window's real place back from Windows and give it to the page as the origin.
+  The page draws marks from the real monitor rectangles. So a mark off its monitor is a real host problem.
+  `system-<app>.json` has `overlay_expected`, `overlay_actual` and `overlay_covers_all_monitors`.
+- **Layout is live.** Both hosts check the monitors every second and place the overlay again when they
+  change (plug or unplug). They also place it again in the first 4 s. The page asks for the layout every 2 s.
+- **sample.ps1 skips itself.** It leaves out its own process, the `-InfoOnly` run and explorer.exe, so the
+  sampler's own CPU is not counted for either app. Each process has its own reading time.
+- **Results files.** `system-electron.json` and `system-tauri.json` (one per app, so the second app does
+  not overwrite the first). If Documents cannot be written, the temp folder is used.
+- **Mark maths** is in `overlay/geometry.js`. Test it with `node tools/test-geometry.js`.
 - The `-Stamp` parameter was added to sample.ps1 so all result files share one date stamp.

@@ -17,4 +17,5 @@ Also write in the Note box:
 
 - Your Windows version (10 or 11).
 - How many monitors you have, and their scaling (for example 100 % and 150 %).
+- Does the overlay cover the whole of every monitor? Write yes or no for each monitor.
 - Anything that looked wrong.

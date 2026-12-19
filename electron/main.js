@@ -24,7 +24,9 @@ let dpsWindow = null;
 let sampler = null;
 let regions = [];
 let checklists = [];
-let layout = null;
+let nagBounds = null;
+let lastNagBoundsKey = '';
+let startedAt = Date.now();
 let state = {
     mode: 'A',
     load: 'light',
@@ -46,10 +48,35 @@ function makeStamp() {
 }
 
 
-// Monitors in physical pixels. The overlay bounds use Nag's formula: bounds x scale factor.
+// Nag's bounds formula, copied as it is: display bounds x scale factor, 50 px taller at the top.
+// Electron reads these numbers as device-independent pixels (DIP), so on scaled screens the real
+// window can differ from the monitors. That is part of what the spike measures.
+function computeNagBounds() {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    screen.getAllDisplays().forEach( ( display ) => {
+        const scale = display.scaleFactor;
+        minX = Math.min( minX, display.bounds.x * scale );
+        minY = Math.min( minY, display.bounds.y * scale );
+        maxX = Math.max( maxX, ( display.bounds.x + display.bounds.width ) * scale );
+        maxY = Math.max( maxY, ( display.bounds.y + display.bounds.height ) * scale );
+    } );
+    return {
+        x: Math.round( minX ),
+        y: Math.round( minY ) - TOP_EXTRA,
+        width: Math.round( maxX - minX ),
+        height: Math.round( maxY - minY ) + TOP_EXTRA,
+    };
+}
+
+
+// What the page needs, all in physical pixels: every monitor, and where the overlay window really is.
+// The origin is the window's real top-left corner (read back from Windows), not the number we asked for.
+// So a mark that is off its monitor means the window is really misplaced.
 function computeLayout() {
-    const displays = screen.getAllDisplays();
-    const monitors = displays.map( ( display, index ) => {
+    const monitors = screen.getAllDisplays().map( ( display, index ) => {
         const physical = screen.dipToScreenRect( null, display.bounds );
         return {
             index: index + 1,
@@ -60,22 +87,32 @@ function computeLayout() {
             scale: display.scaleFactor,
         };
     } );
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    displays.forEach( ( display ) => {
-        const scale = display.scaleFactor;
-        minX = Math.min( minX, display.bounds.x * scale );
-        minY = Math.min( minY, display.bounds.y * scale );
-        maxX = Math.max( maxX, ( display.bounds.x + display.bounds.width ) * scale );
-        maxY = Math.max( maxY, ( display.bounds.y + display.bounds.height ) * scale );
-    } );
+    const minX = Math.min( ...monitors.map( ( m ) => m.x ) );
+    const minY = Math.min( ...monitors.map( ( m ) => m.y ) );
+    const maxX = Math.max( ...monitors.map( ( m ) => m.x + m.width ) );
+    const maxY = Math.max( ...monitors.map( ( m ) => m.y + m.height ) );
+    const expected = { x: minX, y: minY - TOP_EXTRA, width: maxX - minX, height: maxY - minY + TOP_EXTRA };
+    let actual = expected;
+    if ( overlayWindow && !overlayWindow.isDestroyed() ) {
+        const real = screen.dipToScreenRect( overlayWindow, overlayWindow.getBounds() );
+        actual = { x: real.x, y: real.y, width: real.width, height: real.height };
+    }
     return {
-        origin: { x: Math.round( minX ), y: Math.round( minY ) - TOP_EXTRA },
-        size: { width: Math.round( maxX - minX ), height: Math.round( maxY - minY ) + TOP_EXTRA },
+        origin: { x: actual.x, y: actual.y },
+        size: { width: actual.width, height: actual.height },
         monitors: monitors,
+        expected: expected,
+        covers_all_monitors: monitors.every( ( m ) => actual.x <= m.x && actual.y <= m.y
+            && actual.x + actual.width >= m.x + m.width && actual.y + actual.height >= m.y + m.height ),
     };
+}
+
+
+// Sets the overlay bounds from Nag's formula. Done again in the first seconds and when the monitors change.
+function applyNagBounds() {
+    nagBounds = computeNagBounds();
+    lastNagBoundsKey = JSON.stringify( nagBounds );
+    overlayWindow.setBounds( nagBounds );
 }
 
 
@@ -105,11 +142,12 @@ function createWindow( file, options ) {
 
 // Nag's overlay window options, copied as they are.
 function createOverlayWindow() {
+    nagBounds = computeNagBounds();
     overlayWindow = createWindow( 'index.html', {
-        x: layout.origin.x,
-        y: layout.origin.y,
-        width: layout.size.width,
-        height: layout.size.height,
+        x: nagBounds.x,
+        y: nagBounds.y,
+        width: nagBounds.width,
+        height: nagBounds.height,
         transparent: true,
         frame: false,
         resizable: false,
@@ -122,7 +160,7 @@ function createOverlayWindow() {
     overlayWindow.setAlwaysOnTop( true, 'screen-saver' );
     overlayWindow.setVisibleOnAllWorkspaces( true );
     overlayWindow.setFullScreenable( false );
-    overlayWindow.setBounds( { x: layout.origin.x, y: layout.origin.y, width: layout.size.width, height: layout.size.height } );
+    applyNagBounds();
     overlayWindow.showInactive();
 }
 
@@ -148,6 +186,11 @@ function startLoops() {
     setInterval( () => {
         overlayWindow.setAlwaysOnTop( true, 'screen-saver' );
         overlayWindow.setVisibleOnAllWorkspaces( true );
+        // Same as the Tauri host: place again in the first 4 s and when the monitors change.
+        const wanted = JSON.stringify( computeNagBounds() );
+        if ( wanted !== lastNagBoundsKey || Date.now() - startedAt < 4000 ) {
+            applyNagBounds();
+        }
     }, 1000 );
     setInterval( () => {
         if ( state.mode !== lastMode ) {
@@ -206,6 +249,7 @@ function stopRecording() {
 
 
 function writeSystemJson() {
+    const layout = computeLayout();
     const script = path.join( resultsDirectory, 'sample.ps1' );
     execFile( 'powershell.exe', [ '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-InfoOnly' ],
         { windowsHide: true }, ( error, stdout ) => {
@@ -223,14 +267,18 @@ function writeSystemJson() {
                 gpu: info.gpu || null,
                 monitor_count: layout.monitors.length,
                 monitors: layout.monitors,
+                overlay_expected: layout.expected,
+                overlay_actual: { x: layout.origin.x, y: layout.origin.y, width: layout.size.width, height: layout.size.height },
+                overlay_asked_for: nagBounds,
+                overlay_covers_all_monitors: layout.covers_all_monitors,
             };
-            fs.writeFileSync( path.join( resultsDirectory, 'system.json' ), JSON.stringify( document, null, 2 ) );
+            fs.writeFileSync( path.join( resultsDirectory, 'system-electron.json' ), JSON.stringify( document, null, 2 ) );
         } );
 }
 
 
 function registerCommands() {
-    ipcMain.handle( 'get_monitors', () => layout );
+    ipcMain.handle( 'get_monitors', () => computeLayout() );
     ipcMain.handle( 'get_state', () => state );
     ipcMain.handle( 'set_state', ( event, partial ) => {
         if ( partial && partial.mode ) {
@@ -281,17 +329,23 @@ function registerCommands() {
 
 app.whenReady().then( () => {
     resultsDirectory = path.join( app.getPath( 'documents' ), 'NagSpike' );
-    fs.mkdirSync( resultsDirectory, { recursive: true } );
+    try {
+        fs.mkdirSync( resultsDirectory, { recursive: true } );
+    } catch ( error ) {
+        // Documents is read-only or missing: use the temp folder so the app still starts.
+        resultsDirectory = path.join( app.getPath( 'temp' ), 'NagSpike' );
+        fs.mkdirSync( resultsDirectory, { recursive: true } );
+    }
     stamp = makeStamp();
     fs.copyFileSync( sampleScriptSource, path.join( resultsDirectory, 'sample.ps1' ) );
-    layout = computeLayout();
     writeModeFile();
     registerCommands();
     createOverlayWindow();
     controlWindow = createWindow( 'control.html', { width: 580, height: 860, title: 'Nag Spike - Control (Electron)' } );
     controlWindow.on( 'closed', () => app.quit() );
     applyMode();
-    writeSystemJson();
+    // Wait until the window has settled on its final place, then write the system description.
+    setTimeout( writeSystemJson, 6000 );
     startLoops();
 } );
 
